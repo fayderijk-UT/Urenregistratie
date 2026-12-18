@@ -61,6 +61,10 @@ function doPost(e) {
       const ids = logSheet.getRange(2, 1, lastRow - 1, 1).getValues();
       for (let i = 0; i < ids.length; i++) {
         if (String(ids[i][0]) === rec.submissionId) {
+          // Staat al in het logboek. Bouw het blad toch opnieuw op: een eerdere poging kan
+          // halverwege zijn mislukt (regel is dan wel opgeslagen, het blad niet bijgewerkt).
+          rebuildMonthSheet(ss, rec.naam, rec.periodeKey);
+          SpreadsheetApp.flush();
           return jsonOut({ status: 'success', duplicate: true });
         }
       }
@@ -273,15 +277,17 @@ function rebuildMonthSheet(ss, naam, periodeKey) {
   rows.push(MONTH_HEADERS.slice());
   rows.push(['Uren ' + cleanText(naam)].concat(new Array(nCols - 1).fill('')));
 
-  records.forEach(function (r, idx) {
+  records.forEach(function (r) {
     const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(r.datum);
     const y = parseInt(dm[1], 10), m = parseInt(dm[2], 10), d = parseInt(dm[3], 10);
+    // Datum als serienummer (dagen sinds 30-12-1899): onafhankelijk van tijdzone en taal.
+    const serial = Math.round(Date.UTC(y, m - 1, d) / 86400000) + 25569;
     rows.push([
-      '=DATE(' + y + ',' + m + ',' + d + ')',
+      serial,
       r.begintijd,
       r.eindtijd,
       r.pauzeMinuten,
-      '=' + r.gewerkteMinuten + '/60',          // exacte uren, afgerond weergegeven
+      round2(r.gewerkteMinuten / 60),
       sanitizeValue(r.reiskostenType),
       r.berekendeVergoeding,
       sanitizeValue(r.toelichting)
@@ -289,33 +295,41 @@ function rebuildMonthSheet(ss, naam, periodeKey) {
   });
 
   rows.push(new Array(nCols).fill(''));         // lege rij
-  rows.push([
-    '', '', '', '',
-    '=ROUND(SUM(E' + FIRST_DATA_ROW + ':E' + lastDataRow + '),2)',
-    '',
-    '=ROUND(SUM(G' + FIRST_DATA_ROW + ':G' + lastDataRow + '),2)',
-    ''
-  ]);
+  rows.push(new Array(nCols).fill(''));         // totaalrij (formules hieronder)
 
-  // Teksten die met = + - @ beginnen zijn al met ' voorafgegaan (sanitizeValue);
-  // alleen onze eigen formules beginnen met een ongeprefixte "=".
+  // Alle waarden in één keer. Teksten die met = + - @ beginnen zijn al met ' voorafgegaan (sanitizeValue).
   sheet.getRange(1, 1, rows.length, nCols).setValues(rows);
+
+  // Totalen: enige formules in het blad. Bewust zonder scheidingsteken (geen komma/puntkomma),
+  // zodat ze in elke taalinstelling van de spreadsheet werken.
+  sheet.getRange(totalRow, 5).setFormula('=SUM(E' + FIRST_DATA_ROW + ':E' + lastDataRow + ')');
+  sheet.getRange(totalRow, 7).setFormula('=SUM(G' + FIRST_DATA_ROW + ':G' + lastDataRow + ')');
 
   // Opmaak
   sheet.getRange(1, 1, 1, nCols).setFontWeight('bold');
   sheet.setFrozenRows(1);
   sheet.getRange(2, 1).setFontWeight('normal');
   sheet.getRange(FIRST_DATA_ROW, 1, records.length, 1).setNumberFormat('yyyy-mm-dd');
+  sheet.getRange(FIRST_DATA_ROW, 2, records.length, 2).setNumberFormat('HH:mm');   // begin- en eindtijd als 08:30
   sheet.getRange(FIRST_DATA_ROW, 5, records.length, 1).setNumberFormat('0.00');
   sheet.getRange(FIRST_DATA_ROW, 7, records.length, 1).setNumberFormat('"€"#,##0.00');
   sheet.getRange(FIRST_DATA_ROW, 8, records.length, 1).setWrap(true);   // toelichting onder elkaar
   sheet.getRange(totalRow, 5).setNumberFormat('"totaal: "0.00" uur"').setFontWeight('bold');
   sheet.getRange(totalRow, 7).setNumberFormat('"€"#,##0.00').setFontWeight('bold');
   sheet.autoResizeColumns(1, nCols - 1);
+  for (let c = 1; c < nCols; c++) {
+    sheet.setColumnWidth(c, Math.max(sheet.getColumnWidth(c) + 16, c === 1 ? 110 : 60));
+  }
   sheet.setColumnWidth(nCols, 420);
 
   protectSheet(sheet, "Wordt automatisch opgebouwd uit het blad Overzicht. Niet handmatig bewerken.");
-  if (isNew) orderMonthSheets(ss);
+  if (isNew) {
+    try {
+      orderMonthSheets(ss);
+    } catch (e) {
+      console.error('Bladen ordenen mislukt (alleen volgorde): ' + e);
+    }
+  }
 }
 
 // Zet de bladen per medewerker in chronologische volgorde achter het logboek.
@@ -328,8 +342,14 @@ function orderMonthSheets(ss) {
            (MAANDEN.indexOf(ma[2]) - MAANDEN.indexOf(mb[2])) ||
            compareStr(ma[1].toLowerCase(), mb[1].toLowerCase());
   });
+  // Volgorde: Overzicht eerst, daarna de bladen per medewerker op maand; overige bladen erachter.
+  let pos = 1;
   const log = ss.getSheetByName(LOG_SHEET);
-  let pos = log ? log.getIndex() + 1 : 1;
+  if (log) {
+    ss.setActiveSheet(log);
+    ss.moveActiveSheet(pos);
+    pos++;
+  }
   sheets.forEach(function (s) {
     ss.setActiveSheet(s);
     ss.moveActiveSheet(pos);
