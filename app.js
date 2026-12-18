@@ -115,7 +115,10 @@ document.getElementById('instellingen-form').addEventListener('submit', (e) => {
 
 // --- Uren Formulier Logica ---
 function setDefaultDate() {
-    document.getElementById('f-datum').valueAsDate = new Date();
+    // Lokale datum gebruiken; valueAsDate = new Date() geeft de UTC-datum (rond middernacht dus de vorige dag)
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    document.getElementById('f-datum').value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 function setupFormListeners() {
@@ -300,7 +303,7 @@ function showError(el, info, extra) {
 }
 
 window.addEventListener('online', async () => {
-    const failed = historyData.filter(r => r.status.includes('⚠') && (!r.lastError || ['offline', 'timeout', 'server'].includes(r.lastError.type)));
+    const failed = historyData.filter(r => r.status.includes('⏳') || (r.status.includes('⚠') && (!r.lastError || ['offline', 'timeout', 'server'].includes(r.lastError.type))));
     for (const record of failed) {
         try {
             await sendToScript(record);
@@ -340,6 +343,13 @@ document.getElementById('uren-form').addEventListener('submit', async (e) => {
         err.classList.remove('hidden');
         return;
     }
+    const [vhS, vmS] = start.split(':').map(Number);
+    const [vhE, vmE] = end.split(':').map(Number);
+    if ((vhE * 60 + vmE) - (vhS * 60 + vmS) - getPauzeMinuten() <= 0) {
+        err.innerText = "De pauze is even lang als of langer dan de werktijd. Controleer de tijden en de pauze.";
+        err.classList.remove('hidden');
+        return;
+    }
 
     // Check op dubbele inzending voor dezelfde persoon op dezelfde dag
     if (!bypassDuplicateWarning) {
@@ -349,7 +359,7 @@ document.getElementById('uren-form').addEventListener('submit', async (e) => {
             const min = existingEntry.gewerkteMinuten % 60;
             
             document.getElementById('duplicate-details').innerHTML = `
-                <p>• <strong>Medewerker:</strong> ${existingEntry.naam}</p>
+                <p>• <strong>Medewerker:</strong> ${escapeHtml(existingEntry.naam)}</p>
                 <p>• <strong>Tijd:</strong> ${existingEntry.begintijd} - ${existingEntry.eindtijd} (${uren}u ${min}m gewerkt)</p>
                 <p>• <strong>Reiskosten:</strong> ${existingEntry.aantalKM} KM (€${existingEntry.berekendeVergoeding.replace('.', ',')})</p>
             `;
@@ -419,7 +429,15 @@ function loadHistory() {
 
 function saveToHistory(record) {
     historyData.unshift(record);
-    if (historyData.length > 50) historyData.pop();
+    // Inkorten tot 50, maar nooit een registratie weggooien die nog niet is verzonden
+    while (historyData.length > 50) {
+        let idx = -1;
+        for (let i = historyData.length - 1; i >= 0; i--) {
+            if (historyData[i].status.includes('✓')) { idx = i; break; }
+        }
+        if (idx === -1) break;
+        historyData.splice(idx, 1);
+    }
     localStorage.setItem('uren_history', JSON.stringify(historyData));
 }
 
