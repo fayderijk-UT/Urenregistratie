@@ -2,7 +2,7 @@
 // CONFIGURATIE
 // ============================================================================
 // PLAK HIER DE URL VAN JE GOOGLE APPS SCRIPT WEB APP TUSSEN DE AANHALINGSTEKENS
-const SCRIPT_URL = "https://script.google.com/a/macros/unlimit-tec.com/s/AKfycbzNNmlRJsY3Gxi_5Y7qIulaRx6D4QroSJDTCPN6GjPGPWy-5DCZqqka5GejBrmjfonvyw/exec";
+const SCRIPT_URL = "https://script.google.com/a/macros/unlimit-tec.com/s/AKfycbytdoviRcCZHLNP96TmMOnsvHXwFZogS3C2R2Vuk3uVVNy6Gc89bc441Sz_Ak9g_6qX/exec";
 // ============================================================================
 
 // State en Settings
